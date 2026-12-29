@@ -1,0 +1,57 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HueStock</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef1f0;--card:#fff;--ink:#17302e;--line:#b9c7c4;--accent:#0f6b63}
+@media(prefers-color-scheme:dark){:root{--bg:#101c1b;--card:#182827;--ink:#e4efed;--line:#38514e;--accent:#63c9bd}}
+body{margin:0 auto;max-width:860px;padding:20px;font:15px/1.5 "Trebuchet MS",sans-serif;background:var(--bg);color:var(--ink)}
+h1{margin:0;font:700 38px Georgia,serif}section{background:var(--card);border:1px solid var(--line);padding:16px;margin:18px 0}
+input,button{font:inherit;padding:8px;margin:4px 4px 4px 0;background:var(--card);color:var(--ink);border:1px solid var(--line)}
+button{cursor:pointer;border-color:var(--accent)}canvas{max-width:100%;display:block;cursor:crosshair}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding:8px 0}
+.dot{width:26px;height:26px;border-radius:50%;border:1px solid var(--line);flex:none}
+#msg{position:sticky;top:0;background:var(--card);font-weight:700}
+</style></head><body>
+<h1>HueStock</h1><p>Track thread spools and find the closest shade for an order.</p><p id="msg" role="status"></p>
+<section><h2>Add a spool</h2>
+<p>Upload a photo and click the thread to pick its colour, or choose the colour yourself.</p>
+<input type="file" id="photo" accept="image/*"><canvas id="cv" width="0" height="0"></canvas>
+<input id="name" placeholder="Thread name"><input type="color" id="hex" value="#4169e1"><input type="number" id="qty" min="1" value="1" aria-label="Quantity"><button id="add">Add spool</button></section>
+<section><h2>Inventory</h2><div id="spools"></div></section>
+<section><h2>Match a customer order</h2>
+<input id="customer" placeholder="Customer name"><input id="note" placeholder="Order note"><input type="color" id="want" value="#c0392b">
+<button id="match">Find closest shades</button><button id="save">Save order</button><div id="matches"></div><h3>Saved orders</h3><div id="orders"></div></section>
+<section><h2>Shade library</h2><p>Click a shade to use it for an order.</p><div id="shades" style="display:flex;flex-wrap:wrap;gap:6px"></div></section>
+<script>
+const $=id=>document.getElementById(id);
+const say=t=>$("msg").textContent=t;
+async function api(path,body){
+  const r=await fetch("/api/"+path,body&&{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const d=await r.json(); if(!r.ok){say(d.error);throw d} return d;
+}
+function el(tag,text,cls){const e=document.createElement(tag);e.textContent=text||"";if(cls)e.className=cls;return e}
+function row(hex,text){const r=el("div","","row"),d=el("span","","dot");d.style.background=hex;r.append(d,el("span",text));return r}
+async function load(){
+  const d=await api("data");
+  $("spools").replaceChildren(...d.spools.map(s=>{
+    const r=row(s.hex,`${s.name} (${s.hex}), ${s.qty} spools${s.qty<=2?", low stock":""}`);
+    for(const [label,step] of [["Use 1",-1],["Restock 1",1]]){const b=el("button",label);b.onclick=async()=>{await api("stock",{id:s.id,step});load()};r.append(b)}
+    return r}));
+  if(!d.spools.length)$("spools").textContent="No spools yet. Add your first one above.";
+  $("orders").replaceChildren(...d.orders.map(o=>row(o.hex,`${o.customer}: ${o.note||"no note"} (${o.hex})`)));
+  $("shades").replaceChildren(...d.shades.map(s=>{const b=el("button","","dot");b.style.background=s.hex;b.title=b.ariaLabel=`${s.name} ${s.hex}`;
+    b.onclick=()=>{$("want").value=s.hex;say(`Order colour set to ${s.name}.`)};return b}));
+}
+const cv=$("cv"),ctx=cv.getContext("2d",{willReadFrequently:true});
+$("photo").onchange=e=>{const f=e.target.files[0];if(!f)return;const i=new Image();
+  i.onload=()=>{const k=Math.min(1,500/i.width);cv.width=i.width*k;cv.height=i.height*k;ctx.drawImage(i,0,0,cv.width,cv.height);URL.revokeObjectURL(i.src)};
+  i.src=URL.createObjectURL(f)};
+cv.onclick=e=>{const b=cv.getBoundingClientRect(),x=(e.clientX-b.left)*cv.width/b.width,y=(e.clientY-b.top)*cv.height/b.height;
+  const p=ctx.getImageData(Math.max(0,x-4),Math.max(0,y-4),9,9).data,sum=[0,0,0];
+  for(let i=0;i<p.length;i+=4)for(let c=0;c<3;c++)sum[c]+=p[i+c];
+  $("hex").value="#"+sum.map(v=>Math.round(v/81).toString(16).padStart(2,"0")).join("");say("Colour picked: "+$("hex").value)};
+$("add").onclick=async()=>{await api("spools",{name:$("name").value,hex:$("hex").value,qty:$("qty").value});$("name").value="";say("Spool added.");load()};
+$("match").onclick=async()=>{const m=await api("match",{hex:$("want").value});
+  $("matches").replaceChildren(...m.map(s=>row(s.hex,`${s.name}: ${s.delta<=12?"close match":s.delta<=22?"approximate":"not suitable"} (ΔE ${s.delta})`)));
+  if(!m.length)$("matches").textContent="No spools in stock to compare."};
+$("save").onclick=async()=>{await api("orders",{customer:$("customer").value,note:$("note").value,hex:$("want").value});say("Order saved.");load()};
+load();
+</script></body></html>
